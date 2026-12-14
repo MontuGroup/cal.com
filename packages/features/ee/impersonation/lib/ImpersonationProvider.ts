@@ -113,12 +113,39 @@ export function checkGlobalPermission(session: Session | null) {
   }
 }
 
+/**
+ * session.user.org comes from the session token, so it is only trusted after checking in the DB
+ * that the user is an accepted member of that organization.
+ */
+async function getVerifiedSessionOrgId(session: Session | null) {
+  const orgId = session?.user.org?.id;
+  if (!orgId || !session?.user.id) return undefined;
+
+  const membership = await prisma.membership.findFirst({
+    where: {
+      userId: session.user.id,
+      teamId: orgId,
+      accepted: true,
+      team: { isOrganization: true },
+    },
+    select: { teamId: true },
+  });
+
+  if (!membership) {
+    throw new Error("You do not have permission to do this.");
+  }
+
+  return membership.teamId;
+}
+
 async function getImpersonatedUser({
   session,
+  sessionOrgId,
   teamId,
   creds,
 }: {
   session: Session | null;
+  sessionOrgId: number | undefined;
   teamId: number | undefined;
   creds: Credentials | null;
 }) {
@@ -132,12 +159,12 @@ async function getImpersonatedUser({
 
   // If you are an admin we dont need to follow this flow -> We can just follow the usual flow
   // If orgId and teamId are the same we can follow the same flow
-  if (session?.user.org?.id && session.user.org.id !== teamId && session?.user.role !== "ADMIN") {
+  if (sessionOrgId && sessionOrgId !== teamId && session?.user.role !== "ADMIN") {
     TeamWhereClause = {
       disableImpersonation: false,
       accepted: true,
       team: {
-        id: session.user.org.id,
+        id: sessionOrgId,
       },
     };
   }
@@ -270,7 +297,8 @@ const ImpersonationProvider = CredentialsProvider({
 
     checkGlobalPermission(session);
 
-    const impersonatedUser = await getImpersonatedUser({ session, teamId, creds });
+    const sessionOrgId = session?.user.role === "ADMIN" ? undefined : await getVerifiedSessionOrgId(session);
+    const impersonatedUser = await getImpersonatedUser({ session, sessionOrgId, teamId, creds });
     if (session?.user.role === "ADMIN") {
       if (impersonatedUser.disableImpersonation) {
         throw new Error("This user has disabled Impersonation.");
@@ -282,7 +310,7 @@ const ImpersonationProvider = CredentialsProvider({
       );
     }
 
-    await ensureOrganizationIsReviewed(session?.user.org?.id);
+    await ensureOrganizationIsReviewed(sessionOrgId);
 
     if (!teamId) throw new Error("Error-teamNotFound: You do not have permission to do this.");
 

@@ -108,7 +108,8 @@ export async function getServerSession(options: {
       profile: user.profile,
     },
     profileId: token.profileId,
-    upId,
+    // Use the upId of the profile that was verified to belong to the user, not the raw token value
+    upId: user.profile.upId,
   };
 
   if (token?.impersonatedBy?.id) {

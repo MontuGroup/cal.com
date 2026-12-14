@@ -364,6 +364,13 @@ export class UserRepository {
     upId: UpId;
   }) {
     log.debug("enrichUserWithTheProfile", safeStringify({ user, upId }));
+    if (!(await ProfileRepository.isUpIdOwnedByUser({ upId, userId: user.id }))) {
+      log.warn("upId does not belong to user, using personal profile", safeStringify({ userId: user.id, upId }));
+      return {
+        ...user,
+        profile: ProfileRepository.buildPersonalProfileFromUser({ user }),
+      };
+    }
     const profile = await ProfileRepository.findByUpId(upId);
     if (!profile) {
       return {

@@ -464,22 +464,53 @@ export const getOptions = ({
       account,
     }) {
       log.debug("callbacks:jwt", safeStringify({ token, user, account, trigger, session }));
-      // The data available in 'session' depends on what data was supplied in update method call of session
+      // The data available in 'session' depends on what data was supplied in update method call of session.
+      // It is sent by the client, so it can't be trusted: identity fields are re-read from the DB for the
+      // token's user (callers persist changes before calling update) and upId/profileId must belong to them.
       if (trigger === "update") {
+        const userId = token.sub && isNumber(token.sub) ? Number(token.sub) : null;
+        const userFromDb = userId
+          ? await prisma.user.findUnique({
+              where: { id: userId },
+              select: { name: true, username: true, email: true, locale: true },
+            })
+          : null;
+        if (!userId || !userFromDb) {
+          return token;
+        }
+
+        const requestedUpId: unknown = session?.upId;
+        const upId =
+          typeof requestedUpId === "string" &&
+          (await ProfileRepository.isUpIdOwnedByUser({ upId: requestedUpId, userId }))
+            ? requestedUpId
+            : token.upId ?? null;
+
+        const requestedProfileId: unknown = session?.profileId;
+        const profileId =
+          typeof requestedProfileId === "number" &&
+          (await ProfileRepository.findByUserIdAndProfileId({ userId, profileId: requestedProfileId }))
+            ? requestedProfileId
+            : token.profileId ?? null;
+
         return {
           ...token,
-          profileId: session?.profileId ?? token.profileId ?? null,
-          upId: session?.upId ?? token.upId ?? null,
-          locale: session?.locale ?? token.locale ?? "en",
-          name: session?.name ?? token.name,
-          username: session?.username ?? token.username,
-          email: session?.email ?? token.email,
+          profileId,
+          upId,
+          locale: userFromDb.locale ?? token.locale ?? "en",
+          name: userFromDb.name,
+          username: userFromDb.username,
+          email: userFromDb.email,
         } as JWT;
       }
       const autoMergeIdentities = async () => {
         const existingUser = await prisma.user.findFirst({
-          // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-          where: { email: token.email! },
+          // Prefer the user id over the email; saml-idp tokens don't carry a numeric user id
+          where:
+            token.sub && isNumber(token.sub)
+              ? { id: Number(token.sub) }
+              : // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+                { email: token.email! },
           select: {
             id: true,
             username: true,
@@ -511,7 +542,13 @@ export const getOptions = ({
             allProfiles,
           })
         );
-        const { upId } = determineProfile({ profiles: allProfiles, token });
+        const determinedUpId = determineProfile({ profiles: allProfiles, token }).upId;
+        const upId = (await ProfileRepository.isUpIdOwnedByUser({
+          upId: determinedUpId,
+          userId: existingUser.id,
+        }))
+          ? determinedUpId
+          : allProfiles[0].upId;
 
         const profile = await ProfileRepository.findByUpId(upId);
         if (!profile) {

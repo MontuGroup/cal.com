@@ -75,7 +75,7 @@ export class ApiAuthStrategy extends PassportStrategy(BaseStrategy, "api-auth") 
     }
   }
 
-  async authenticateNextAuth(token: { email?: string | null }) {
+  async authenticateNextAuth(token: { sub?: string | null }) {
     const user = await this.nextAuthStrategy(token);
     return this.success(this.getSuccessUser(user));
   }
@@ -193,14 +193,16 @@ export class ApiAuthStrategy extends PassportStrategy(BaseStrategy, "api-auth") 
     return user;
   }
 
-  async nextAuthStrategy(token: { email?: string | null }) {
-    if (!token.email) {
-      throw new UnauthorizedException("Email not found in the authentication token.");
+  async nextAuthStrategy(token: { sub?: string | null }) {
+    // Look up by user id (sub) - the email in the token can be changed by the client via a session update
+    const userId = Number(token.sub);
+    if (!token.sub || !Number.isInteger(userId) || userId <= 0) {
+      throw new UnauthorizedException("User id not found in the authentication token.");
     }
 
-    const user = await this.userRepository.findByEmailWithProfile(token.email);
+    const user = await this.userRepository.findByIdWithProfile(userId);
     if (!user) {
-      throw new UnauthorizedException("User associated with the authentication token email not found.");
+      throw new UnauthorizedException("User associated with the authentication token not found.");
     }
 
     return user;

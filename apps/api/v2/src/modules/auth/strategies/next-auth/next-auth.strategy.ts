@@ -21,13 +21,15 @@ export class NextAuthStrategy extends PassportStrategy(NextAuthPassportStrategy,
         throw new UnauthorizedException("Authentication token is missing or invalid.");
       }
 
-      if (!payload.email) {
-        throw new UnauthorizedException("Email not found in the authentication token.");
+      // Look up by user id (sub) - the email in the token can be changed by the client via a session update
+      const userId = Number(payload.sub);
+      if (!payload.sub || !Number.isInteger(userId) || userId <= 0) {
+        throw new UnauthorizedException("User id not found in the authentication token.");
       }
 
-      const user = await this.userRepository.findByEmailWithProfile(payload.email);
+      const user = await this.userRepository.findByIdWithProfile(userId);
       if (!user) {
-        throw new UnauthorizedException("User associated with the authentication token email not found.");
+        throw new UnauthorizedException("User associated with the authentication token not found.");
       }
 
       return this.success(user);

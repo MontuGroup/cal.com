@@ -93,6 +93,25 @@ export class ProfileRepository {
     } as const;
   }
 
+  /**
+   * upId lives in the session token, which the client can update, so it must be checked
+   * to belong to the user before being used to load their profile/organization.
+   */
+  static async isUpIdOwnedByUser({ upId, userId }: { upId: UpId; userId: number }) {
+    const lookupTarget = ProfileRepository.getLookupTarget(upId);
+    if (lookupTarget.type === LookupTarget.User) {
+      return lookupTarget.id === userId;
+    }
+    if (Number.isNaN(lookupTarget.id)) {
+      return false;
+    }
+    const profile = await prisma.profile.findUnique({
+      where: { id: lookupTarget.id, userId },
+      select: { id: true },
+    });
+    return !!profile;
+  }
+
   private static async _create({
     userId,
     organizationId,
